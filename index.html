@@ -157,7 +157,14 @@ input[type=range]{width:100%;accent-color:var(--teal);height:44px}
       <div class="row"><span class="lb">فكّرني قبل الصلاة بـ</span><div class="seg" id="bfSeg"><button data-v="0">لا</button><button data-v="5">5 دقايق</button><button data-v="10">10</button><button data-v="15">15</button></div></div>
       <div class="row"><span class="lb">تعديل الأوقات (بالدقايق)</span><div id="adjBox"></div></div>
       <div class="row"><span class="lb">الصوت فوقت الأذان</span><div class="seg" id="azSeg"><button data-v="full">🔊 الأذان كامل</button><button data-v="short">🔔 تنبيه قصير</button><button data-v="off">🔕 بلا صوت</button></div><p class="mute" style="margin:6px 0 0">إلا بدلتي الصوت وما تبدلش، سد التطبيق وعاود حلو.</p></div>
-      <div class="row"><span class="lb">الإشعارات</span><div class="seg" id="ntSeg"></div><p class="mute" id="ntState" style="margin:8px 0"></p><button class="btn ghost" id="ntTest">🔔 جرّب إشعار دابا</button> <button class="btn ghost" id="azTest">🔊 جرّب صوت الأذان</button></div>
+      <div class="row"><span class="lb">الإشعارات</span><div class="seg" id="ntSeg"></div><p class="mute" id="ntState" style="margin:8px 0"></p>
+        <div class="exa" id="exa" style="display:none"><span id="exaTx"></span><button class="btn" id="exaBtn">شعلها دابا</button></div><button class="btn ghost" id="ntTest">🔔 جرّب إشعار دابا</button> <button class="btn ghost" id="azTest">🔊 جرّب صوت الأذان</button></div>
+      <div class="row" id="tipsRow" style="display:none"><details class="box"><summary><b>⚠️ ما كيوصلونيش الإشعارات فالوقت</b></summary>
+        <ol class="tips"><li><b>المنبهات:</b> Paramètres ← Apps ← Accès spécial ← Alarms &amp; reminders ← فكّرني ← شعل.</li>
+        <li><b>البطارية:</b> Paramètres ← Apps ← فكّرني ← Power/Batterie ← <b>No restrictions</b>.</li>
+        <li><b>Autostart (Xiaomi, Oppo, Vivo…):</b> قلب على «Autostart» فالإعدادات وشعل فكّرني.</li>
+        <li>طفي «Pause app activity if unused» فصفحة التطبيق.</li>
+        <li>حل التطبيق مرة فالسيمانة باش يعاود يبرمج الإشعارات.</li></ol></details></div>
       <div class="row"><button class="btn ghost" id="rstBtn">عاود العدّاد ديال اليوم من الصفر</button></div>
     </div>
   </div>
@@ -243,6 +250,10 @@ input[type=range]{width:100%;accent-color:var(--teal);height:44px}
 .lnk{display:inline-flex;align-items:center;justify-content:center;min-height:46px;border-radius:14px;padding:0 18px;background:var(--teal);color:#fff;text-decoration:none;font-weight:600;margin:4px 0}
 .lnk.ghost{background:var(--bg);color:var(--ink);border:1px solid var(--line)}
 .mail{direction:ltr;font-weight:700;user-select:all}
+.exa{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--warm);border-radius:14px;padding:12px 14px;margin:0 0 10px;font-size:14px}
+.exa span{flex:1 1 200px}
+.tips{font-size:14px}.tips li{margin-bottom:6px}
+#ntSeg button{flex:1 1 30%}
 </style>
 <div class="sheet" id="qibla" role="dialog" aria-modal="true">
   <div class="sh-top"><button class="ib" id="qbBack" aria-label="رجوع">→</button><b>🧭 القبلة</b></div>
@@ -684,7 +695,16 @@ const CH={full:"fk_adhan",short:"fk_chime",off:"fk_main"};
 function renderAz(){document.querySelectorAll("#azSeg button").forEach(b=>b.classList.toggle("on",b.dataset.v===st.snd))}
 $("azSeg").onclick=e=>{const b=e.target.closest("button");if(!b)return;st.snd=b.dataset.v;save();renderAz();scheduleAll()};
 renderAz();
+async function checkExact(ask){
+  if(!LN||!LN.checkExactNotificationSetting){$("exa").style.display="none";return true}
+  try{const e=await LN.checkExactNotificationSetting();const ok=!e||e.exact_alarm==="granted";
+    $("exa").style.display=ok?"none":"";
+    if(!ok){$("exaTx").textContent="❌ صلاحية «المنبهات والتذكيرات» مطفية، وبلاها الأذان والتذكير يقدرو يتأخرو ولا ما يجيوش.";
+      if(ask){st.askedExact=1;save();try{await LN.changeExactNotificationSetting()}catch(_){}}}
+    return ok}catch(e){return true}}
+$("exaBtn").onclick=async()=>{try{await LN.changeExactNotificationSetting()}catch(e){}};
 function renderNt(){
+  $("tipsRow").style.display=LN?"":"none";
   $("ntSeg").innerHTML=Object.keys(NTN).map(k=>`<button data-v="${k}" class="${st.nt[k]?"on":""}">${NTN[k]}</button>`).join("");
   $("ntTest").style.display=LN?"":"none";$("azTest").style.display=LN?"":"none";
   if(!LN)$("ntState").textContent="الإشعارات وهو مسدود كتخدم غير فنسخة أندرويد. هنا كيبان غير التذكير وهو محلول.";
@@ -695,7 +715,7 @@ async function scheduleAll(){
   try{
     let p=await LN.checkPermissions();if(p.display!=="granted")p=await LN.requestPermissions();
     if(p.display!=="granted"){$("ntState").textContent="الإشعارات ممنوعة. شعلها من إعدادات التيليفون ← التطبيقات ← فكّرني ← الإشعارات";return}
-    try{if(LN.checkExactNotificationSetting){const e=await LN.checkExactNotificationSetting();if(e&&e.exact_alarm!=="granted"&&!st.askedExact){st.askedExact=1;save();await LN.changeExactNotificationSetting()}}}catch(e){}
+    await checkExact(!st.askedExact);
     await ensureCh();
     if(false){try{
       await LN.createChannel({id:"fk_main",name:"تذكير فكّرني",importance:4,vibration:true,visibility:1});
@@ -730,7 +750,7 @@ $("azTest").onclick=async()=>{if(!LN){$("ntState").textContent="صوت الأذ�
   try{await ensureCh();await LN.schedule({notifications:[{id:998,title:"🕌 تجربة الأذان",body:st.snd==="off"?"اخترتي «بلا صوت»، بدّلها الفوق باش تسمع الأذان":"هكا غادي يجيك الإشعار فوقت الصلاة 🤍",channelId:CH[st.snd],schedule:{at:new Date(Date.now()+5000),allowWhileIdle:true}}]});
   $("azTest").textContent="سد التطبيق وتسنى 5 ثواني 🔊";setTimeout(()=>$("azTest").textContent="🔊 جرّب صوت الأذان",5000)}catch(e){$("ntState").textContent="ما خدمش: "+(e&&e.message||e)}};
 $("ntTest").onclick=async()=>{try{await LN.schedule({notifications:[{id:999,title:"فكّرني",body:MSG.gen[pick("gen",MSG.gen.length)],schedule:{at:new Date(Date.now()+5000),allowWhileIdle:true}}]});$("ntTest").textContent="سد التطبيق وتسنى 5 ثواني 👀";setTimeout(()=>$("ntTest").textContent="🔔 جرّب إشعار دابا",5000)}catch(e){$("ntState").textContent="ما خدمش: "+(e&&e.message||e)}};
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){full();if(Date.now()-lastSched>3600000)scheduleAll()}});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){full();checkExact(false);if(Date.now()-lastSched>3600000)scheduleAll()}});
 if(NATIVE){$("webNote").textContent="🔔 الإشعارات كتجيك حتى والتطبيق مسدود. تقدر تختار شنو بغيتي من الإعدادات ⚙️";
   $("shSend").style.display="";$("shHint").textContent="ضغط على «صيفطها» واختار واتساب ولا الستوري 📲";
   const CP=Capacitor.Plugins;
