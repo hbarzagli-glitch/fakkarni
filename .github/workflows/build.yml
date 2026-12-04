@@ -118,7 +118,10 @@ jobs:
           curl -fsSL -A "FakkarniBuild/1.0 (https://github.com/hbarzagli-glitch/fakkarni)" -o android/app/src/main/res/raw/adhan.ogg "https://upload.wikimedia.org/wikipedia/commons/b/b0/Beautiful_adhan.ogg" || rm -f android/app/src/main/res/raw/adhan.ogg
           ls -la android/app/src/main/res/raw
           npx cap sync android
-          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <uses-permission android:name="android.permission.VIBRATE"/>\n</manifest>#' android/app/src/main/AndroidManifest.xml
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q 'xmlns:tools' $M || sed -i 's#<manifest #<manifest xmlns:tools="http://schemas.android.com/tools" #' $M
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:remove="android:maxSdkVersion"/>\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <uses-permission android:name="android.permission.VIBRATE"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n</manifest>#' $M
+          cat $M
           sed -i -E "s/versionCode [0-9]+/versionCode $RUN/; s/versionName \"[^\"]*\"/versionName \"1.$RUN\"/" android/app/build.gradle
           cd android && chmod +x gradlew
           if [ -n "$KP" ] && [ -f ../../signing/fakkarni.p12 ]; then
@@ -131,6 +134,11 @@ jobs:
             ./gradlew assembleDebug
             cp app/build/outputs/apk/debug/app-debug.apk ../../fakkarni.apk
           fi
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          $BT/aapt2 dump permissions ../../fakkarni.apk | tee perms.txt
+          grep -A1 'SCHEDULE_EXACT_ALARM' perms.txt
+          if grep -A1 'SCHEDULE_EXACT_ALARM' perms.txt | grep -q maxSdkVersion; then echo "EXACT ALARM LIMITED BY maxSdkVersion"; exit 1; fi
+          grep -q 'SCHEDULE_EXACT_ALARM' perms.txt || { echo "EXACT ALARM PERMISSION MISSING"; exit 1; }
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
