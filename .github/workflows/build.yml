@@ -16,20 +16,125 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Build APK
+      - name: Signing key (created once)
+        env:
+          KP: ${{ secrets.KEY_PASS }}
         run: |
+          if [ -n "$KP" ] && [ ! -f signing/fakkarni.p12 ]; then
+            mkdir -p signing
+            keytool -genkeypair -keystore signing/fakkarni.p12 -storetype PKCS12 -alias fakkarni -keyalg RSA -keysize 2048 -validity 11000 -storepass "$KP" -keypass "$KP" -dname "CN=Fakkarni, O=Fakkarni, C=MA"
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add signing/fakkarni.p12
+            git commit -m "Add signing key [skip ci]"
+            git push
+          fi
+      - name: Build
+        env:
+          KP: ${{ secrets.KEY_PASS }}
+          RUN: ${{ github.run_number }}
+        run: |
+          cat > icon.svg <<'SVG'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+          <defs>
+          <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a2412"/><stop offset=".55" stop-color="#b4481c"/><stop offset="1" stop-color="#f0a24c"/></linearGradient>
+          <radialGradient id="glow" cx=".5" cy=".42" r=".4"><stop offset="0" stop-color="#ffd9a0" stop-opacity=".45"/><stop offset="1" stop-color="#ffd9a0" stop-opacity="0"/></radialGradient>
+          </defs>
+          <rect width="1024" height="1024" fill="url(#bg)"/>
+          <circle cx="512" cy="440" r="330" fill="url(#glow)"/>
+          <g transform="translate(512 500) scale(.66) translate(-500 -560)"><g fill="#fff4e2">
+          <path d="M560 250a170 170 0 1 0 0 300a200 200 0 1 1 0-300z" transform="translate(-40 0)"/>
+          <circle cx="620" cy="330" r="22"/>
+          </g>
+          <g fill="#3a160b">
+          <rect x="452" y="560" width="120" height="250"/>
+          <rect x="438" y="545" width="148" height="26"/>
+          <rect x="478" y="486" width="68" height="62"/>
+          <rect x="468" y="474" width="88" height="16"/>
+          <rect x="507" y="430" width="10" height="46"/>
+          <circle cx="512" cy="424" r="13"/>
+          <rect x="300" y="700" width="160" height="110"/><rect x="564" y="680" width="170" height="130"/>
+          <path d="M330 700q50-60 100 0z"/>
+          </g>
+          <g fill="#ffcf6e"><rect x="494" y="600" width="36" height="56" rx="18"/><rect x="494" y="690" width="36" height="56" rx="18"/></g>
+          </g><rect x="0" y="662" width="1024" height="362" fill="#3a160b"/></svg>
+          SVG
           mkdir app && cd app
           npm init -y
-          npm install @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/local-notifications@^7
+          npm install @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/local-notifications@^7 @capacitor/share@^7 @capacitor/filesystem@^7 @capacitor/app@^7 sharp
           mkdir www && cp ../index.html www/index.html
+          sed -i "s/__VER__/1.$RUN/g" www/index.html
+          cat > quran.js <<'JS'
+          const fs=require('fs');
+          const base='https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/';
+          const EXP={0:7,1:286,8:129,107:3,113:6};
+          (async()=>{fs.mkdirSync('www/quran',{recursive:true});
+            for(const [k,ed,font] of [['warsh','ara-quranwarsh','warsh-v8-full'],['hafs','ara-quranuthmanihaf','hafs-uthmanic-v14-full']]){
+              try{const r=await fetch(base+'editions/'+ed+'.min.json');if(!r.ok)throw new Error('http '+r.status);const j=await r.json();
+                const arr=Object.values(j).find(Array.isArray);const s=Array.from({length:114},()=>[]);
+                for(const v of arr)s[v.chapter-1][v.verse-1]=v.text;
+                const tot=s.reduce((a,c)=>a+c.length,0);
+                const ok=tot===6236&&s.every(c=>c.length&&c.every(x=>typeof x==='string'&&x.length))&&Object.entries(EXP).every(([i,n])=>s[i].length===n);
+                if(!ok)throw new Error('check failed '+tot);
+                fs.writeFileSync('www/quran/'+k+'.json',JSON.stringify({s}));
+                const f=await fetch(base+'fonts/'+font+'.woff2');if(!f.ok)throw new Error('font '+f.status);
+                fs.writeFileSync('www/quran/'+k+'.woff2',Buffer.from(await f.arrayBuffer()));
+                console.log(k,'ok',tot);
+              }catch(e){console.log(k,'FAILED',e.message);fs.rmSync('www/quran/'+k+'.json',{force:true})}
+            }
+          })();
+          JS
+          node quran.js
+          ls -la www/quran
           npx cap init "فكّرني" ma.fakkarni.app --web-dir www
           npx cap add android
+          cat > icons.js <<'JS'
+          const sharp=require('sharp'),fs=require('fs');
+          const svg=fs.readFileSync('../icon.svg'),res='android/app/src/main/res';
+          const img=s=>sharp(svg,{density:400}).resize(s,s).png();
+          (async()=>{
+            const L={mdpi:48,hdpi:72,xhdpi:96,xxhdpi:144,xxxhdpi:192};
+            for(const [k,s] of Object.entries(L)){const d=res+'/mipmap-'+k;fs.mkdirSync(d,{recursive:true});
+              for(const w of ['ic_launcher','ic_launcher_round','ic_launcher_foreground'])try{fs.unlinkSync(d+'/'+w+'.webp')}catch(e){}
+              await img(s).toFile(d+'/ic_launcher.png');await img(s).toFile(d+'/ic_launcher_round.png');await img(Math.round(s*2.25)).toFile(d+'/ic_launcher_foreground.png')}
+            for(const d of fs.readdirSync(res).filter(x=>x.startsWith('drawable'))){const f=res+'/'+d+'/splash.png';if(!fs.existsSync(f))continue;
+              const m=await sharp(f).metadata(),sz=Math.round(Math.min(m.width,m.height)*.42),buf=await img(sz).toBuffer();
+              const out=await sharp({create:{width:m.width,height:m.height,channels:4,background:'#5a2412'}}).composite([{input:buf,gravity:'center'}]).png().toBuffer();fs.writeFileSync(f,out)}
+            const bgf=res+'/values/ic_launcher_background.xml';if(fs.existsSync(bgf))fs.writeFileSync(bgf,fs.readFileSync(bgf,'utf8').replace(/#[0-9A-Fa-f]{6}/,'#B4481C'));
+            console.log('icons ok');
+          })().catch(e=>{console.error(e);process.exit(1)});
+          JS
+          node icons.js
+          cat > chime.js <<'JS'
+          const fs=require('fs');const sr=22050,dur=1.6,n=Math.floor(sr*dur),b=Buffer.alloc(44+n*2);
+          b.write('RIFF',0);b.writeUInt32LE(36+n*2,4);b.write('WAVE',8);b.write('fmt ',12);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);
+          b.writeUInt32LE(sr,24);b.writeUInt32LE(sr*2,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(n*2,40);
+          const notes=[[0,659.25],[0.35,880]];
+          for(let i=0;i<n;i++){const t=i/sr;let v=0;for(const [st,f] of notes){if(t<st)continue;const u=t-st,env=Math.exp(-u*3.2)*Math.min(1,u*80);v+=env*(Math.sin(2*Math.PI*f*u)+.35*Math.sin(4*Math.PI*f*u)+.12*Math.sin(6*Math.PI*f*u))}
+          b.writeInt16LE(Math.max(-32767,Math.min(32767,Math.round(v*9000))),44+i*2)}
+          fs.mkdirSync('android/app/src/main/res/raw',{recursive:true});fs.writeFileSync('android/app/src/main/res/raw/chime.wav',b);console.log('chime ok');
+          JS
+          node chime.js
+          curl -fsSL -A "FakkarniBuild/1.0 (https://github.com/hbarzagli-glitch/fakkarni)" -o android/app/src/main/res/raw/adhan.ogg "https://upload.wikimedia.org/wikipedia/commons/b/b0/Beautiful_adhan.ogg" || rm -f android/app/src/main/res/raw/adhan.ogg
+          ls -la android/app/src/main/res/raw
           npx cap sync android
           sed -i 's#</manifest>#    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <uses-permission android:name="android.permission.VIBRATE"/>\n</manifest>#' android/app/src/main/AndroidManifest.xml
-          cd android && chmod +x gradlew && ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../../fakkarni.apk
+          sed -i -E "s/versionCode [0-9]+/versionCode $RUN/; s/versionName \"[^\"]*\"/versionName \"1.$RUN\"/" android/app/build.gradle
+          cd android && chmod +x gradlew
+          if [ -n "$KP" ] && [ -f ../../signing/fakkarni.p12 ]; then
+            ./gradlew assembleRelease bundleRelease
+            BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+            $BT/zipalign -f 4 app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+            $BT/apksigner sign --ks ../../signing/fakkarni.p12 --ks-pass env:KP --ks-key-alias fakkarni --key-pass env:KP --out ../../fakkarni.apk aligned.apk
+            jarsigner -keystore ../../signing/fakkarni.p12 -storetype PKCS12 -storepass "$KP" -keypass "$KP" -signedjar ../../fakkarni.aab app/build/outputs/bundle/release/app-release.aab fakkarni
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../../fakkarni.apk
+          fi
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
-          name: فكّرني - نسخة ${{ github.run_number }}
-          files: fakkarni.apk
+          name: فكّرني - نسخة 1.${{ github.run_number }}
+          files: |
+            fakkarni.apk
+            fakkarni.aab
